@@ -65,9 +65,29 @@ const scenarios = {
 };
 const PAGE = 12n;
 let state = null, rank = 0n, page = 0n;
+const customNames = new Map();
 const fmt = v => v.toLocaleString('en-US');
 function el(tag, text, cls) {const node = document.createElement(tag); if(text !== undefined) node.textContent=text; if(cls) node.className=cls; return node;}
-function updateLabels(){const s=scenarios[$('scenario').value]; $('items-label').textContent='Total '+s.unit; $('groups-label').textContent=s.groups;}
+function updateNameFields(){
+  const k=Number($('groups').value), s=scenarios[$('scenario').value];
+  if(!Number.isInteger(k)||k<1||k>20) return;
+  const fields=[];
+  for(let i=0;i<k;i++){
+    const wrap=el('div'), label=el('label',`${s.singular} ${i+1}`), input=el('input');
+    input.id=`category-name-${i}`; label.htmlFor=input.id; input.type='text'; input.maxLength=60;
+    input.placeholder=`${s.singular} ${i+1}`; input.value=customNames.get(i)||'';
+    input.addEventListener('input',()=>customNames.set(i,input.value));
+    wrap.append(label,input); fields.push(wrap);
+  }
+  $('name-fields').replaceChildren(...fields);
+}
+function categoryNames(k,s){return Array.from({length:k},(_,i)=>(customNames.get(i)||'').trim()||`${s.singular} ${i+1}`);}
+function csvName(value){
+  // Protect spreadsheet users against formula execution and escape CSV quotes.
+  const safe=/^[=+@\-\t\r\n]/.test(value)?"'"+value:value;
+  return '"'+safe.replace(/"/g,'""')+'"';
+}
+function updateLabels(){const s=scenarios[$('scenario').value]; $('items-label').textContent='Total '+s.unit; $('groups-label').textContent=s.groups; updateNameFields();}
 function calculate(){
   const n=Number($('items').value), k=Number($('groups').value), min=Number($('minimum').value);
   const max=$('maximum').value === '' ? null : Number($('maximum').value);
@@ -75,7 +95,8 @@ function calculate(){
   if(max!==null && max<min){$('error').textContent='Maximum must be at least the minimum. Previous results are unchanged.'; $('error').hidden=false; return;}
   const total=countAllocations(n,k,min,max), dp=makeSuffixTable(n,k,min,max);
   if(total!==dp[k][n]){ $('error').textContent='Calculation check failed. Please report this input combination.'; $('error').hidden=false; return; }
-  state={n,k,min,max,total,dp,s:scenarios[$('scenario').value]}; rank=0n;page=0n;
+  const s=scenarios[$('scenario').value];
+  state={n,k,min,max,total,dp,s,names:categoryNames(k,s)}; rank=0n;page=0n;
   renderResult(); renderMath(); renderVisual(); renderPage();
 }
 function renderResult(){
@@ -103,20 +124,20 @@ function renderMath(){
 }
 function currentAllocation(r){const {n,k,min,max,dp}=state; return allocationAt(r,n,k,min,max,dp);}
 function renderVisual(){
-  const {n,total,s}=state, valid=total>0n;
+  const {n,total,names}=state, valid=total>0n;
   $('visual-body').hidden=!valid; $('no-visual').hidden=valid;
   $('previous').disabled=!valid||rank===0n; $('next').disabled=!valid||rank+1n>=total;
   $('selection').textContent=valid?`Allocation ${fmt(rank+1n)} of ${fmt(total)} · original units (including any minimum)`:'No allocation available';
   if(!valid){$('stars').replaceChildren();$('distribution').replaceChildren();return;}
   const allocation=currentAllocation(rank); const symbols=[];
-  allocation.forEach((v,i)=>{if(i)symbols.push(el('span',undefined,'separator'));for(let j=0;j<v;j++)symbols.push(el('span','★','star'));});
+  allocation.forEach((v,i)=>{if(i)symbols.push(el('span',undefined,'separator'));for(let j=0;j<v;j++){const star=el('span','★','star');star.title=names[i];symbols.push(star);}});
   if(!symbols.length)symbols.push(el('span','Empty allocation (zero items)','muted'));
-  $('stars').replaceChildren(...symbols); $('stars').setAttribute('aria-label',`Stars and bars representation: ${allocation.join(', ')}`);
-  $('distribution').replaceChildren(...allocation.map((v,i)=>{const row=el('div',undefined,'dist-row'),track=el('div',undefined,'track'),fill=el('div',undefined,'fill');fill.style.width=`${n===0?0:v/n*100}%`;track.append(fill);row.append(el('span',`${s.singular} ${i+1}`),track,el('span',v,'dist-value'));return row;}));
+  $('stars').replaceChildren(...symbols); $('stars').setAttribute('aria-label',`Stars and bars representation: ${allocation.map((v,i)=>`${names[i]}: ${v}`).join(', ')}`);
+  $('distribution').replaceChildren(...allocation.map((v,i)=>{const row=el('div',undefined,'dist-row'),track=el('div',undefined,'track'),fill=el('div',undefined,'fill');fill.style.width=`${n===0?0:v/n*100}%`;track.append(fill);row.append(el('span',names[i],'dist-name'),track,el('span',v,'dist-value'));return row;}));
 }
 function renderPage(){
-  const {total,k,s}=state, start=page*PAGE, end=start+PAGE<total?start+PAGE:total;
-  const header=el('tr');['#',...Array.from({length:k},(_,i)=>`${s.singular} ${i+1}`),'Visualize'].forEach(label=>{const th=el('th',label);th.scope='col';header.append(th);});$('thead').replaceChildren(header);
+  const {total,k,names}=state, start=page*PAGE, end=start+PAGE<total?start+PAGE:total;
+  const header=el('tr');['#',...names,'Visualize'].forEach(label=>{const th=el('th',label);th.scope='col';header.append(th);});$('thead').replaceChildren(header);
   const rows=[];
   for(let r=start;r<end;r++) {const tr=el('tr'); if(r===rank)tr.className='selected';tr.append(el('td',fmt(r+1n)));currentAllocation(r).forEach(v=>tr.append(el('td',v)));const td=el('td'),b=el('button','View','view');b.type='button';b.setAttribute('aria-label',`Visualize allocation ${fmt(r+1n)}`);b.addEventListener('click',()=>{rank=r;renderVisual();renderPage();document.querySelector('.visual').scrollIntoView({block:'nearest'});});td.append(b);tr.append(td);rows.push(tr);}
   if(total===0n){const tr=el('tr'),td=el('td','No valid allocations.');td.colSpan=k+2;tr.append(td);rows.push(tr);}
@@ -127,10 +148,11 @@ function renderPage(){
 }
 function moveRank(delta){const candidate=rank+delta;if(candidate<0n||candidate>=state.total)return;rank=candidate;page=rank/PAGE;renderVisual();renderPage();}
 $('config').addEventListener('submit',e=>{e.preventDefault();calculate();});
+$('groups').addEventListener('input',updateNameFields);
 $('scenario').addEventListener('change',()=>{updateLabels(); if($('config').checkValidity())calculate();});
-$('reset-example').addEventListener('click',()=>{$('config').reset();updateLabels();calculate();});
+$('reset-example').addEventListener('click',()=>{$('config').reset();customNames.clear();$('category-names').open=false;updateLabels();calculate();});
 $('previous').addEventListener('click',()=>moveRank(-1n));$('next').addEventListener('click',()=>moveRank(1n));
 $('page-prev').addEventListener('click',()=>{if(page>0n){page--;renderPage();}});$('page-next').addEventListener('click',()=>{if((page+1n)*PAGE<state.total){page++;renderPage();}});
-$('csv').addEventListener('click',()=>{const {total,k,s}=state;let lines=[['Allocation',...Array.from({length:k},(_,i)=>`${s.singular} ${i+1}`)].join(',')];for(let r=page*PAGE;r<(page+1n)*PAGE&&r<total;r++)lines.push([String(r+1n),...currentAllocation(r)].join(','));const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv;charset=utf-8'}));const a=el('a');a.href=url;a.download='allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+$('csv').addEventListener('click',()=>{const {total,names}=state;let lines=[['Allocation',...names.map(csvName)].join(',')];for(let r=page*PAGE;r<(page+1n)*PAGE&&r<total;r++)lines.push([String(r+1n),...currentAllocation(r)].join(','));const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv;charset=utf-8'}));const a=el('a');a.href=url;a.download='allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 updateLabels();calculate();
 }
